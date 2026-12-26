@@ -16,12 +16,14 @@ Select **Generate map** for a new landscape. Drag to pan and scroll to zoom. **E
 
 | Tab | What you can change |
 | --- | --- |
-| Terrain | Seed, terrain scale, contour interval, water level, scale bar, elevation labels, water depth, and grid |
-| Noise | Strength and feature size for each of six layers, from mountains to fine detail |
-| Colors | Atlas, Ink, and Night presets with eight editable colors per palette |
-| Scrolling | Continuous motion in eight directions, with independent frame rate and speed controls |
+| Terrain | Seed, terrain scale, shared land and water contour interval, water level, scale bar, elevation labels, and grid |
+| Noise | Adjust strength and feature size for each of six layers, or randomize all six without changing the seed |
+| Colors | Atlas, Ink, and Night presets with six editable colors per palette |
+| Scrolling | Continuous motion at any angle from 0° to 360°, with independent frame rate and speed controls |
 
-To recreate a landscape, keep the seed and your terrain and noise settings. Set a layer's strength to 0% to see what it contributes. With water depth enabled, hover over water to read the depth in metres.
+The 0 m waterline uses the major land contour style. Land contours count up and underwater contours count down from it. Every fifth line is a major contour.
+
+To recreate a landscape, keep the seed and your terrain and noise settings. Set a layer's strength to 0% to see what it contributes.
 
 ## License
 

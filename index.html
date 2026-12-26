@@ -11,13 +11,12 @@
 <body>
 <svg hidden xmlns="http://www.w3.org/2000/svg">
 <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
-<symbol id="target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v5m0 10v5M2 12h5m10 0h5"/></symbol>
 <symbol id="shuffle" viewBox="0 0 24 24"><path d="M3 6h3c5 0 7 12 12 12h3m-3-3 3 3-3 3M3 18h3q2 0 4-3m4-6q2-3 4-3h3m-3-3 3 3-3 3"/></symbol>
 </svg>
 <canvas id="map" aria-label="Generated topographic map. Drag to pan and scroll to zoom." tabindex="0"></canvas>
 <aside>
 <header><svg viewBox="0 0 42 42" class="logo" aria-hidden="true"><g transform="rotate(24 21 21)"><path d="M21 2C36 2 44 31 34 36S3 42 3 28 10 2 21 2Z"/><path d="M21 7C32 7 39 29 31 32S8 37 8 27 13 7 21 7Z"/><path d="M21 12C28 12 33 26 28 28S13 32 13 25 16 12 21 12Z"/><path d="M21 17C24 17 27 23 24 24S18 26 18 23 19 17 21 17Z"/></g></svg>
-<h1>Isohyps</h1><button id="collapse" aria-label="Toggle settings" aria-expanded="true">−</button></header>
+<h1>Isohyps</h1><span class="version">v1.0</span><button id="collapse" aria-label="Toggle settings" aria-expanded="true">−</button></header>
 <div id="settings">
 <div class="tabs"><button id="mapTab" aria-pressed="true">Terrain</button><button id="noiseTab" aria-pressed="false">Noise</button><button id="colorsTab" aria-pressed="false">Colors</button><button id="motionTab" aria-pressed="false">Scrolling</button></div>
 <div id="terrainPanel">
@@ -32,13 +31,15 @@
 <hr>
 <label class="row">Scale bar<input type="checkbox" id="showScale"></label>
 <label class="row">Elevation labels<input type="checkbox" id="labels"></label>
-<label class="row">Water depth<input type="checkbox" id="depth" checked></label>
 <label class="row">Grid lines<input type="checkbox" id="grid"></label>
 </div>
 <div id="noisePanel" hidden>
 <p>100% keeps the original settings. Set strength to 0% to mute a layer.</p>
 <div id="layers"></div>
-<button id="resetNoise">Reset all layers</button>
+<div class="panelActions">
+<button id="randomNoise"><svg aria-hidden="true"><use href="#shuffle"/></svg>Randomize</button>
+<button id="resetNoise">Reset</button>
+</div>
 </div>
 <div id="colorsPanel" hidden>
 <strong>Map style</strong>
@@ -48,24 +49,27 @@
 <button data-style="night" aria-pressed="false"><span></span>Night</button>
 </div>
 <div id="colors"></div>
-<button id="resetColors">Reset palette</button>
+<div class="panelActions">
+<button id="randomColors"><svg aria-hidden="true"><use href="#shuffle"/></svg>Randomize</button>
+<button id="resetColors">Reset</button>
+</div>
 </div>
 <div id="motionPanel" hidden>
 <label class="row">Frames per second<input id="fps" type="number" min="1" max="60" value="30" required></label>
-<label class="row">Map direction<select id="direction">
-<option value="0">→ Right</option><option value="45">↘ Down right</option>
-<option value="90">↓ Down</option><option value="135">↙ Down left</option>
-<option value="180" selected>← Left</option><option value="225">↖ Up left</option>
-<option value="270">↑ Up</option><option value="315">↗ Up right</option>
-</select></label>
+<div class="row"><label for="direction">Scroll angle</label><span class="angle"><output for="direction" id="angleValue">180°</output><svg aria-hidden="true" id="heading" viewBox="0 0 24 24"><path d="M3 12h18m-7-7 7 7-7 7"/></svg></span></div>
+<input id="direction" type="range" min="0" max="360" step="1" value="180">
 <div class="row"><label for="speed">Scroll speed</label><output id="speedValue"></output></div>
 <input id="speed" type="range" min="10" max="360" step="10" value="10">
-<div class="transport"><button id="rewind" aria-label="Reset scrolling" title="Reset scrolling">|◀</button><button id="play">▶ Play</button></div>
+<div class="transport"><button id="play">▶ Play</button></div>
 </div>
 <button id="generate"><svg><use href="#shuffle"/></svg>Generate map</button>
 </div>
 </aside>
-<button id="save"><svg><use href="#download"/></svg>Export PNG</button>
-<div id="nav"><button id="plus" aria-label="Zoom in">+</button><button id="minus" aria-label="Zoom out">−</button><button id="reset" aria-label="Reset view" title="Reset view"><svg><use href="#target"/></svg></button></div>
-<div id="status" hidden><span id="bar"></span><span id="distance"></span><span id="height"></span></div>
+<div class="actions">
+<button id="save" title="Export PNG"><svg><use href="#download"/></svg>Export PNG</button>
+<a id="github" href="https://github.com/pkrstic/Isohyps" target="_blank" rel="noopener noreferrer" title="View Isohyps on GitHub" aria-label="View Isohyps on GitHub (opens in a new tab)">
+<svg aria-hidden="true" viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.65 7.65 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+</a>
+</div>
+<div id="status" hidden><span id="bar"></span><span id="distance"></span></div>
 </body></html>

@@ -1,16 +1,26 @@
 const $=id=>document.getElementById(id)
 const canvas=$('map'), ctx=canvas.getContext('2d')
 const presets={
-  atlas:{low:'#dce7ca', high:'#fff7de', lake:'#adcfd6', line:'#537344', index:'#344f31', shore:'#568c98', deep:'#35719a', depthLine:'#174e69'},
-  ink:{low:'#eeeeea', high:'#fffefa', lake:'#ced3d5', line:'#515350', index:'#171918', shore:'#656c70', deep:'#79838a', depthLine:'#374751'},
-  night:{low:'#112934', high:'#254148', lake:'#0b1c2a', line:'#89babc', index:'#cae7da', shore:'#69aec7', deep:'#020611', depthLine:'#5795b1'}
+  atlas:{low:'#dce7ca', high:'#fff7de', lake:'#adcfd6', line:'#344f31', deep:'#35719a', depthLine:'#174e69'},
+  ink:{low:'#eeeeea', high:'#fffefa', lake:'#ced3d5', line:'#171918', deep:'#79838a', depthLine:'#374751'},
+  night:{low:'#112934', high:'#254148', lake:'#0b1c2a', line:'#cae7da', deep:'#020611', depthLine:'#5795b1'}
 }
 const palettes=structuredClone(presets)
 let layers=defaultLayers()
-let style='atlas',seed,field,zoom=1,cx=0,cy=0,frame
+let style='atlas',seed,zoom=1,cx=0,cy=0,frame
 const controls=['scale','interval','water']
-let cache, playback=0, pointer, travelX=0, travelY=0
+let cache, playback=0, travelX=0, travelY=0
+let ahead, worker, workerURL
+let canPreRender=typeof Worker!=='undefined' && typeof OffscreenCanvas!=='undefined'
+function discardAhead(){
+  worker?.terminate()
+  worker=null
+  ahead?.surface.close()
+  ahead=null
+}
 function requestDraw(){
+  discardAhead()
+  cache?.surface.close?.()
   cache=null
   if(!frame) frame=requestAnimationFrame(draw)
 }
@@ -24,20 +34,14 @@ function reset(){
 function apply(value){
   seed=value
   $('seed').value=value
-  field=terrain(value,layers)
-  $('height').textContent=''
   reset()
 }
 function randomize(){
   apply(String(crypto.getRandomValues(new Uint32Array(1))[0]))
 }
 function world(x,y){
-  const dx=Math.round(travelX),dy=Math.round(travelY)
+  const dx=travelX,dy=travelY
   return [cx+(x-innerWidth/2-dx)/zoom,cy+(y-innerHeight/2-dy)/zoom]
-}
-function elevation(x,y){
-  const s=100/+$('scale').value
-  return field(x*s,y*s)
 }
 function draw(){
   frame=0
@@ -49,57 +53,118 @@ function draw(){
     canvas.style.width=w+'px'
     canvas.style.height=h+'px'
   }
-  const dx=Math.round(travelX),dy=Math.round(travelY)
-  // Keep a bounded strip ahead of the viewport on the same 3px sampling grid.
-  if(!cache || dx>cache.x || dy>cache.y || dx<cache.minX || dy<cache.minY){
-    const angle=+$('direction').value*Math.PI/180
-    const ex=dx+Math.round(600*Math.cos(angle)),ey=dy+Math.round(600*Math.sin(angle))
-    const x=3*Math.ceil(Math.max(dx,ex)/3),y=3*Math.ceil(Math.max(dy,ey)/3)
-    const minX=3*Math.floor(Math.min(dx,ex)/3),minY=3*Math.floor(Math.min(dy,ey)/3)
-    const surface=document.createElement('canvas')
-    const width=w+x-minX,height=h+y-minY
-    surface.width=Math.ceil(width*dpr)
-    surface.height=Math.ceil(height*dpr)
-    render(surface.getContext('2d'),width,height,dpr,cx-(w/2+x)/zoom,cy-(h/2+y)/zoom)
-    cache={surface,x,y,minX,minY}
+  const dx=travelX,dy=travelY
+  if(!covers(cache,dx,dy)){
+    cache?.surface.close?.()
+    if(covers(ahead,dx,dy)){
+      cache=ahead
+      ahead=null
+    }else{
+      discardAhead()
+      cache=strip(dx,dy,w,h,dpr)
+      cache.surface=paint(cache)
+    }
+    $('bar').style.width=cache.unit*zoom+'px'
+    $('distance').textContent=cache.unit===200?'1 km':cache.unit*5+' m'
   }
-  ctx.drawImage(cache.surface,Math.round((dx-cache.x)*dpr),Math.round((dy-cache.y)*dpr))
-  updateStatus()
+  ctx.drawImage(cache.surface,(dx-cache.x)*dpr,(dy-cache.y)*dpr)
+  if(playback && canPreRender && !ahead && !worker)preRender(w,h,dpr)
 }
-function render(ctx,w,h,dpr,left,top){
+function covers(strip,x,y){
+  return strip && x<=strip.x && y<=strip.y && x>=strip.minX && y>=strip.minY
+}
+
+// Overlap consecutive strips and keep all samples on the same 3px grid.
+function strip(dx,dy,w,h,dpr){
+  const angle=+$('direction').value*Math.PI/180
+  const vx=Math.cos(angle),vy=Math.sin(angle)
+  const ex=dx+600*vx,ey=dy+600*vy
+  const x=3*Math.ceil(Math.max(dx,ex)/3)+3,y=3*Math.ceil(Math.max(dy,ey)/3)+3
+  const minX=3*Math.floor(Math.min(dx,ex)/3)-3,minY=3*Math.floor(Math.min(dy,ey)/3)-3
+  return {
+    x,y,minX,minY,angle,nextX:dx+480*vx,nextY:dy+480*vy,
+    w:w+x-minX,h:h+y-minY,dpr,left:cx-(w/2+x)/zoom,top:cy-(h/2+y)/zoom,
+    zoom,seed,layers,unit:zoom<0.8?200:zoom<1.6?100:zoom<3.2?50:20,
+    scale:100/+$('scale').value,interval:+$('interval').value,water:+$('water').value,
+    palette:palettes[style],showLabels:$('labels').checked,
+    showGrid:$('grid').checked
+  }
+}
+function workerMain(){
+  self.onmessage=({data})=>{
+    const bitmap=paint(data).transferToImageBitmap()
+    self.postMessage(bitmap,[bitmap])
+  }
+}
+function preRender(w,h,dpr){
+  const same=cache.angle===+$('direction').value*Math.PI/180
+  const next=strip(same?cache.nextX:travelX,same?cache.nextY:travelY,w,h,dpr)
+  function fallback(){
+    discardAhead()
+    canPreRender=false
+  }
+  try{
+    // A Blob keeps the shared renderer usable when index.html is opened via file://.
+    if(!workerURL){
+      const source=['const noiseLayers='+JSON.stringify(noiseLayers)+';',terrain,contours,paint,
+        '('+workerMain+')()'].join('\n')
+      workerURL=URL.createObjectURL(new Blob([source],{type:'text/javascript'}))
+    }
+    const job=worker=new Worker(workerURL)
+    job.onmessage=({data})=>{
+      if(job!==worker){data.close();return}
+      ahead={...next,surface:data}
+      job.terminate()
+      worker=null
+    }
+    job.onerror=()=>{if(job===worker)fallback()}
+    job.postMessage(next)
+  }catch{fallback()}
+}
+
+// This function runs both on the main thread and inside the worker.
+function paint({w,h,dpr,left,top,zoom,seed,layers,scale,interval,water,palette,showLabels,showGrid,unit}){
+  function surface(width,height){
+    if(typeof OffscreenCanvas!=='undefined')return new OffscreenCanvas(width,height)
+    const element=document.createElement('canvas')
+    element.width=width
+    element.height=height
+    return element
+  }
+  const result=surface(Math.ceil(w*dpr),Math.ceil(h*dpr))
+  const ctx=result.getContext('2d')
   ctx.setTransform(dpr,0,0,dpr,0,0)
-  const interval=+$('interval').value,water=+$('water').value
-  const {low,high,lake,line,index,shore,deep,depthLine}=palettes[style]
-  const showDepth=$('depth').checked
+  const field=terrain(seed,layers)
+  const {low,high,lake,line,deep,depthLine}=palette
   const step=3,cols=Math.ceil(w/step)+1,rows=Math.ceil(h/step)+1
   const values=new Float32Array(cols*rows)
-  const layer=document.createElement('canvas')
-  layer.width=cols
-  layer.height=rows
+  const layer=surface(cols,rows)
   const raster=layer.getContext('2d'), pixels=raster.createImageData(cols,rows)
   const rgb=color=>color.slice(1).match(/../g).map(s=>parseInt(s,16))
   const lo=rgb(low),hi=rgb(high),blue=rgb(lake),bottom=rgb(deep)
   for(let i=0;i<values.length;i++){
-    const z=values[i]=elevation(left+i%cols*step/zoom,top+Math.floor(i/cols)*step/zoom)
+    const z=values[i]=field((left+i%cols*step/zoom)*scale,(top+Math.floor(i/cols)*step/zoom)*scale)
     const t=Math.max(0,Math.min(1,(z-250)/550))
-    const depth=showDepth && z<water ? 1-Math.exp((z-water)/200) : 0
+    const depth=z<water ? 1-Math.exp((z-water)/200) : 0
     for(let k=0;k<3;k++) pixels.data[i*4+k]=z<=water
       ? blue[k]+depth*(bottom[k]-blue[k]) : lo[k]+t*(hi[k]-lo[k])
     pixels.data[i*4+3]=255
   }
   raster.putImageData(pixels,0,0)
   ctx.drawImage(layer,-step/2,-step/2,cols*step,rows*step)
-  const minor=new Path2D(),major=new Path2D(),coast=new Path2D(),labels=[]
-  const submerged=new Path2D()
+  const minor=new Path2D(),major=new Path2D(),labels=[]
+  const submerged=new Path2D(),deepMajor=new Path2D()
   contours(values,cols,step,interval,water,(z,x,y,u,v)=>{
-    const bold=z%(5*interval)===0
-    const path=z===water?coast:z<water?submerged:bold?major:minor
+    const height=z-water
+    const bold=height%(5*interval)===0
+    const path=height<0 ? (bold?deepMajor:submerged)
+      : (bold?major:minor)
     path.moveTo(x,y)
     path.lineTo(u,v)
-    if(z<=water||!bold||!$('labels').checked||x<30||y<25||x>w-30||y>h-25) return
+    if(z<=water||!bold||!showLabels||x<30||y<25||x>w-30||y>h-25) return
     if(Math.hypot(u-x,v-y)<2.8||labels.some(l=>((x-l.x)/165)**2+((y-l.y)/112)**2<1)) return
     labels.push({x,y,z,angle:Math.atan((v-y)/(u-x))})
-  },showDepth)
+  })
   function stroke(path,color,width,alpha){
     ctx.strokeStyle=color
     ctx.lineWidth=width
@@ -108,35 +173,33 @@ function render(ctx,w,h,dpr,left,top){
     ctx.globalAlpha=1
   }
   ctx.lineCap='round'
-  stroke(minor,line,0.85,0.78)
-  stroke(major,index,1.55,0.92)
-  if(showDepth) stroke(submerged,depthLine,0.9,0.68)
-  stroke(coast,shore,1.6,1)
-  const unit=zoom<0.8?200:zoom<1.6?100:zoom<3.2?50:20
+  stroke(minor,line,0.85,0.92)
+  stroke(major,line,1.55,0.92)
+  stroke(submerged,depthLine,0.9,0.68)
+  stroke(deepMajor,depthLine,1.55,0.92)
   const spacing=unit*2*zoom
-  if($('grid').checked){
+  if(showGrid){
     const grid=new Path2D()
     for(let x=(-left*zoom)%spacing;x<w;x+=spacing){grid.moveTo(x,0);grid.lineTo(x,h)}
     for(let y=(-top*zoom)%spacing;y<h;y+=spacing){grid.moveTo(0,y);grid.lineTo(w,y)}
-    stroke(grid,index,0.7,0.24)
+    stroke(grid,line,0.7,0.24)
   }
   ctx.font='bold 11px monospace'
   ctx.textAlign='center'
   ctx.textBaseline='middle'
   ctx.lineJoin='round'
   ctx.lineWidth=4
-  ctx.fillStyle=index
+  ctx.fillStyle=line
   for(const {x,y,z,angle} of labels){
     ctx.save()
     ctx.translate(x,y)
     ctx.rotate(angle)
     ctx.strokeStyle=z>530?high:low
-    ctx.strokeText(z,0,0)
-    ctx.fillText(z,0,0)
+    ctx.strokeText(z-water,0,0)
+    ctx.fillText(z-water,0,0)
     ctx.restore()
   }
-  $('bar').style.width=unit*zoom+'px'
-  $('distance').textContent=unit===200?'1 km':unit*5+' m'
+  return result
 }
 function changeZoom(factor,x=innerWidth/2,y=innerHeight/2){
   const [a,b]=world(x,y)
@@ -163,26 +226,7 @@ canvas.onpointermove=e=>{
     cy=drag[3]+(drag[1]-e.clientY)/zoom
     requestDraw()
   }
-  pointer=[e.clientX,e.clientY]
-  updateStatus()
 }
-function updateStatus(){
-  const scale=$('showScale').checked
-  $('bar').hidden=$('distance').hidden=!scale
-  let reading=''
-  if(pointer && ($('labels').checked || $('depth').checked)){
-    const z=elevation(...world(...pointer))
-    const depth=+$('water').value-z
-    if(depth>=0) reading=$('depth').checked?Math.round(depth)+' m deep':'Water'
-    else if($('labels').checked) reading=Math.round(z)+' m'
-  }
-  $('height').textContent=reading
-  $('status').hidden=!scale && !reading
-}
-canvas.onpointerleave=()=>{pointer=null;updateStatus()}
-$('plus').onclick=()=>changeZoom(1.4)
-$('minus').onclick=()=>changeZoom(1/1.4)
-$('reset').onclick=reset
 $('generate').onclick=randomize
 document.querySelector('form').onsubmit=e=>{
   e.preventDefault()
@@ -197,11 +241,11 @@ for(const id of controls){
   }
   control.oninput()
 }
-for(const id of ['labels','grid','depth']) $(id).onchange=requestDraw
+for(const id of ['labels','grid']) $(id).onchange=requestDraw
 const styles=document.querySelectorAll('[data-style]')
 const colorNames={
-  low:'Lowlands',high:'Highlands',line:'Minor contours',index:'Major contours',
-  shore:'Shoreline',lake:'Shallow water',deep:'Deep water',depthLine:'Depth contours'
+  low:'Lowlands',high:'Highlands',line:'Land contours',
+  lake:'Shallow water',deep:'Deep water',depthLine:'Depth contours'
 }
 function previewColors(){
   const preview=document.querySelector('[data-style="'+style+'"] span')
@@ -239,10 +283,29 @@ function buildColors(){
   }
   previewColors()
 }
-$('resetColors').onclick=()=>{
-  palettes[style]={...presets[style]}
+function setPalette(colors){
+  palettes[style]=colors
   buildColors()
   requestDraw()
+}
+$('resetColors').onclick=()=>setPalette({...presets[style]})
+$('randomColors').onclick=()=>{
+  // Related hues and separate lightness ranges keep contour lines readable.
+  const land=Math.floor(Math.random()*360)
+  const water=land+90+Math.floor(Math.random()*180)
+  const dark=style==='night'
+  const saturation=style==='ink'?10:35+Math.floor(Math.random()*30)
+  const color=document.createElement('canvas').getContext('2d')
+  function tone(hue,light,night){
+    color.fillStyle='hsl('+hue+', '+saturation+'%, '+(dark?night:light)+'%)'
+    return color.fillStyle
+  }
+  setPalette({
+    low:tone(land,81,13),high:tone(land+30,94,24),
+    line:tone(land,19,87),
+    lake:tone(water,75,20),
+    deep:tone(water,40,6),depthLine:tone(water,14,65)
+  })
 }
 buildColors()
 for(const button of styles) button.onclick=()=>{
@@ -263,23 +326,30 @@ $('save').onclick=()=>{
   link.href=canvas.toDataURL()
   link.click()
 }
-$('showScale').onchange=updateStatus
+$('showScale').onchange=()=>{ $('status').hidden=!$('showScale').checked }
+$('showScale').onchange()
 function stop(){
   cancelAnimationFrame(playback)
   playback=0
   $('play').textContent='▶ Play'
 }
+const directions=['Right','Down right','Down','Down left','Left','Up left','Up','Up right']
+$('direction').oninput=()=>{
+  discardAhead()
+  const degrees=+$('direction').value
+  $('direction').style.setProperty('--p',degrees/360*100+'%')
+  const direction=directions[Math.round(degrees/45)%8]
+  $('direction').setAttribute('aria-valuetext',degrees+' degrees '+direction)
+  $('angleValue').value=degrees+'°'
+  $('heading').style.transform='rotate('+degrees+'deg)'
+}
+$('direction').oninput()
 $('speed').oninput=()=>{
   const speed=$('speed')
   $('speedValue').value=speed.value+' px/s'
   speed.style.setProperty('--p',100*(speed.value-speed.min)/(speed.max-speed.min)+'%')
 }
 $('speed').oninput()
-$('rewind').onclick=()=>{
-  stop()
-  travelX=travelY=0
-  requestDraw()
-}
 let fps=+$('fps').value
 $('fps').oninput=()=>{
   if($('fps').validity.valid)fps=+$('fps').value
@@ -317,10 +387,6 @@ for(const tab of Object.keys(panels)){
   }
 }
 
-function updateNoise(){
-  field=terrain(seed,layers)
-  requestDraw()
-}
 function buildLayers(){
   $('layers').replaceChildren()
   noiseLayers.forEach(({name},i)=>{
@@ -342,7 +408,7 @@ function buildLayers(){
       input.oninput=()=>{
         layers[i][key]=+input.value
         display()
-        updateNoise()
+        requestDraw()
       }
       display()
       group.append(label)
@@ -350,10 +416,17 @@ function buildLayers(){
     $('layers').append(group)
   })
 }
+$('randomNoise').onclick=()=>{
+  for(const input of $('layers').querySelectorAll('input')){
+    const steps=(input.max-input.min)/input.step
+    input.value=Number(input.min)+Math.floor(Math.random()*(steps+1))*input.step
+    input.oninput()
+  }
+}
 $('resetNoise').onclick=()=>{
   layers=defaultLayers()
   buildLayers()
-  updateNoise()
+  requestDraw()
 }
 buildLayers()
 window.onresize=requestDraw

@@ -51,24 +51,22 @@ function terrain(seed, layers=defaultLayers()) {
       const value=i===1?noise(v,-u):i===3?noise(v,u):i===4?noise(u,-v):noise(u,v)
       height+=gain[i]*value
     }
-    return Math.max(0,height)
+    return height
   }
 }
 
 // Marching squares. Interpolate each crossing and resolve saddle cells
 // using the bilinear interpolant's asymptotic decider.
-function contours(values,cols,step,interval,water,segment,showDepth=false) {
+function contours(values,cols,step,interval,water,segment) {
   const edges=[]
   for(let i=0;i<values.length-cols;i++){
     if((i+1)%cols===0) continue
     const a=values[i],b=values[i+1],c=values[i+cols+1],d=values[i+cols]
     const low=Math.min(a,b,c,d), high=Math.max(a,b,c,d)
-    if(!showDepth && high<=water) continue
     const x=i%cols*step,y=Math.floor(i/cols)*step
-    let h=low<=water ? water : (Math.floor(low/interval)+1)*interval
-    // Submerged contours count down from the current water surface.
-    if(showDepth && low<water) h=water-Math.floor((water-low)/interval)*interval
-    for(;h<high;h=h<water?h+interval:(Math.floor(h/interval)+1)*interval){
+    // Anchor the shared contour interval at the waterline.
+    const first=water+Math.ceil((low-water)/interval)*interval
+    for(let h=first;h<high;h+=interval){
       edges.length=0
       if((a>h)!==(b>h)) edges.push(x+step*(h-a)/(b-a),y)
       if((b>h)!==(c>h)) edges.push(x+step,y+step*(h-b)/(c-b))
