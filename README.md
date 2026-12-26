@@ -8,7 +8,7 @@ Isohyps generates fictional, top-down contour maps in the browser using JavaScri
 
 ## Getting started
 
-Download and extract the [v1.0 release](https://github.com/pkrstic/Isohyps/releases/tag/v1.0) or clone this repository. Open `index.html` in a modern browser. No dependencies, build step, or server are required.
+Download and extract the [v1.1 release](https://github.com/pkrstic/Isohyps/releases/tag/v1.1) or clone this repository. Open `index.html` in a modern browser. No dependencies, build step, or server are required.
 
 Select **Generate map** for a new landscape. Drag to pan and scroll to zoom. **Export PNG** saves the current map view without the control panel.
 
