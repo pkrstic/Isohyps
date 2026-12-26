@@ -2,6 +2,8 @@
 
 [Open the live demo](https://pkrstic.github.io/Isohyps/)
 
+![Isohyps map showing labeled green elevation contours around blue lakes with shaded depth contours](docs/isohyps.png)
+
 Isohyps generates fictional, top-down contour maps in the browser using JavaScript and HTML Canvas. Six layers of seeded gradient noise create the terrain. Marching squares traces lines of equal elevation and depth.
 
 ## Getting started
